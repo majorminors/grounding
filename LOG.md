@@ -1769,3 +1769,32 @@ operator's own agents use it).
   list names what is private, so it lives outside this repository,
   and core names no path to it. `TestCoreNamesNoBackendThatBelongsInAnAddOn`
   now checks PLAN.md and LOG.md too.
+
+## A tool-call bound for subscription runs (2026-11-16)
+
+- The question (PLAN, from the baseline): the Claude Code runner had
+  no spending stop. What Claude Code 2.1.326 offers, from its
+  `--help`, its binary and a run with no credentials: a documented
+  `--max-budget-usd` (print mode; counts the same list-price estimate
+  as `total_cost_usd`, which a subscription run also reports, though
+  whether it binds there is not yet seen live); an undocumented
+  `--max-turns` it accepts. Both end a run with an `error_max_*`
+  result and no structured output: a stop, not a wind-up. No token
+  cap, no timeout flag. The production pin, 2.1.307, was not checked.
+- So the bound lives in the child grounding, which sees every tool
+  call: past the bound it refuses, and the last call allowed carries
+  "Stop researching now". The researcher is told its allowance in
+  the system prompt, and that the stop is grounding's words, not a
+  page's (it might otherwise file the stop under
+  `text_addressed_to_ai`). `--max-budget-usd 3.00` backs it up.
+- Why tool calls and why 24, from the ten real runs: cost tracks tool
+  calls (Claude Code's `num_turns` was tool calls plus two
+  throughout; API calls were few, 3 to 19, as calls go out in
+  batches of up to 8 or so). Over-$1 runs made 30 to 49 calls; at 24,
+  each would have ended at about $0.66 to $1.03 (estimated from the
+  per-message usage, scaled to the reported cost, plus one more turn
+  for the backbrief). 28 would have left two runs at $1.15 and $1.39.
+  The four runs of 24 calls or fewer, $0.06 to $0.64, are untouched;
+  a $0.94 run of 37 calls would be cut. The coarse batches mean a
+  bound in calls lands unevenly in dollars.
+- Not decided: 24 and $3 are proposals for dorian.

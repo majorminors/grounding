@@ -16,10 +16,20 @@ add-on's backend in the add-on.
   is thin, 10 real runs and none after 2026-11-10, so the
   comparison is only worth making if the agents use grounding
   meanwhile; the public server's logs will be public callers alone.
-- **From the baseline: a dollar stop for subscription runs.** The
-  Claude Code runner has none (the $1 limit holds only for the API
-  runner); 5 of 10 real runs were over $1 at list price, $1.96 the
-  most. Decide whether a turn or token bound should stand in.
+- **From the baseline: a dollar stop for subscription runs.** Built
+  on a branch, not merged (LOG "A tool-call bound for subscription
+  runs"): the child grounding bounds a Claude Code run's tool calls,
+  `GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS`, default 24; the
+  researcher is told its allowance, the last call carries the stop,
+  later calls are refused, and the record keeps `stopped_early` and
+  `tool_calls_refused_at_the_limit`. Claude Code's own
+  `--max-budget-usd 3.00` is the backstop. **For dorian: confirm 24
+  and $3**, or pick others. On the records, 24 would have stopped
+  the five runs over $1 at $0.66 to $1.03, and cut one $0.94 run to
+  about $0.65; the four of 24 calls or fewer are untouched. Then
+  watch the first
+  bounded runs: does the researcher heed the stop (refused calls
+  near 0), and are the cut backbriefs still good?
 - **From the baseline: is `citation_graph` worth offering the
   researcher?** Never called in 35 runs; the questions were mostly
   not scholarly, and the prompt pitches it narrowly. Look again at
