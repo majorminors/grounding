@@ -76,6 +76,14 @@ type ResearchLedger struct {
 	// failedToolCalls holds a line for each that failed.
 	toolCalls       int
 	failedToolCalls []string
+	// toolCallsAdmitted counts the calls let through by
+	// AdmitToolCallWithinLimit, at their start (several may run at
+	// once); toolCallLimitReached says the last one allowed was
+	// admitted, and toolCallsRefusedAtTheLimit counts those refused
+	// after it.
+	toolCallsAdmitted          int
+	toolCallLimitReached       bool
+	toolCallsRefusedAtTheLimit int
 	// Lookups into sources, by normalised URL and by DOI.
 	sourceIndexByComparableURL map[string]int
 	sourceIndexByDOI           map[string]int
@@ -336,6 +344,50 @@ func (ledger *ResearchLedger) CountToolCall(toolName, failure string) {
 	}
 }
 
+// ToolCallAdmission is AdmitToolCallWithinLimit's answer for one call.
+type ToolCallAdmission int
+
+const (
+	ToolCallAdmitted ToolCallAdmission = iota
+	// ToolCallAdmittedAsTheLastAllowed: the call runs, and its result
+	// should tell the researcher to stop.
+	ToolCallAdmittedAsTheLastAllowed
+	ToolCallRefusedAtTheLimit
+)
+
+// AdmitToolCallWithinLimit decides, as a call starts, whether it may
+// run under a bound of limit calls a run; 0 is no bound.
+func (ledger *ResearchLedger) AdmitToolCallWithinLimit(limit int) ToolCallAdmission {
+	ledger.mutex.Lock()
+	defer ledger.mutex.Unlock()
+	if limit > 0 && ledger.toolCallsAdmitted >= limit {
+		ledger.toolCallsRefusedAtTheLimit++
+		return ToolCallRefusedAtTheLimit
+	}
+	ledger.toolCallsAdmitted++
+	if limit > 0 && ledger.toolCallsAdmitted == limit {
+		ledger.toolCallLimitReached = true
+		return ToolCallAdmittedAsTheLastAllowed
+	}
+	return ToolCallAdmitted
+}
+
+// ToolCallLimitReached reports whether the run used every tool call
+// its bound allowed.
+func (ledger *ResearchLedger) ToolCallLimitReached() bool {
+	ledger.mutex.Lock()
+	defer ledger.mutex.Unlock()
+	return ledger.toolCallLimitReached
+}
+
+// ToolCallsRefusedAtTheLimit is how many calls the researcher made
+// after its last allowed one: a measure of how well it heeds the stop.
+func (ledger *ResearchLedger) ToolCallsRefusedAtTheLimit() int {
+	ledger.mutex.Lock()
+	defer ledger.mutex.Unlock()
+	return ledger.toolCallsRefusedAtTheLimit
+}
+
 // FailedToolCalls says, one line each, which tool calls failed and why.
 func (ledger *ResearchLedger) FailedToolCalls() []string {
 	ledger.mutex.Lock()
@@ -354,18 +406,24 @@ func (ledger *ResearchLedger) ToolCalls() int {
 // `grounding serve --research-session` hands its run back to the
 // runner that started it.
 type ResearchLedgerSnapshot struct {
-	SessionID       string                 `json:"session_id"`
-	StartedAt       time.Time              `json:"started_at"`
-	ToolCalls       int                    `json:"tool_calls"`
-	FailedToolCalls []string               `json:"failed_tool_calls,omitempty"`
-	Sources         []ResearchLedgerSource `json:"sources"`
+	SessionID       string    `json:"session_id"`
+	StartedAt       time.Time `json:"started_at"`
+	ToolCalls       int       `json:"tool_calls"`
+	FailedToolCalls []string  `json:"failed_tool_calls,omitempty"`
+	// ToolCallLimitReached and ToolCallsRefusedAtTheLimit are the
+	// tool-call bound's account (AdmitToolCallWithinLimit).
+	ToolCallLimitReached       bool                   `json:"tool_call_limit_reached,omitempty"`
+	ToolCallsRefusedAtTheLimit int                    `json:"tool_calls_refused_at_the_limit,omitempty"`
+	Sources                    []ResearchLedgerSource `json:"sources"`
 }
 
 // SnapshotJSON is the ledger as a snapshot file holds it.
 func (ledger *ResearchLedger) SnapshotJSON() ([]byte, error) {
 	return json.Marshal(ResearchLedgerSnapshot{
 		SessionID: ledger.SessionID, StartedAt: ledger.StartedAt,
-		ToolCalls: ledger.ToolCalls(), FailedToolCalls: ledger.FailedToolCalls(), Sources: ledger.Sources(),
+		ToolCalls: ledger.ToolCalls(), FailedToolCalls: ledger.FailedToolCalls(),
+		ToolCallLimitReached: ledger.ToolCallLimitReached(), ToolCallsRefusedAtTheLimit: ledger.ToolCallsRefusedAtTheLimit(),
+		Sources: ledger.Sources(),
 	})
 }
 
@@ -397,6 +455,8 @@ func ReadResearchLedgerSnapshotFile(path string) (*ResearchLedger, error) {
 	ledger.SessionID = snapshot.SessionID
 	ledger.toolCalls = snapshot.ToolCalls
 	ledger.failedToolCalls = snapshot.FailedToolCalls
+	ledger.toolCallLimitReached = snapshot.ToolCallLimitReached
+	ledger.toolCallsRefusedAtTheLimit = snapshot.ToolCallsRefusedAtTheLimit
 	for _, source := range snapshot.Sources {
 		for index, toolName := range source.RetrievedBy {
 			entry := ResearchLedgerEntry{URL: source.URL, DOI: source.DOI, Title: source.Title, OpenAccessURL: source.OpenAccessURL}

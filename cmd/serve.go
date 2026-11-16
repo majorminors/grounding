@@ -85,7 +85,7 @@ var serveCmd = &cobra.Command{
 
 			handler := tool.Handler
 			if researchLedger != nil {
-				handler = researchSessionToolHandler(researchLedger, researchSessionLedgerFile, handler)
+				handler = researchSessionToolHandler(researchLedger, researchSessionLedgerFile, researchSessionMaxToolCalls, handler)
 			}
 			if transport == "http" {
 				handler = publicTierCallLimitedHandler(tool.Name, publicTierCallLimiter, handler)

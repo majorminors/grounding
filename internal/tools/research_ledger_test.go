@@ -16,6 +16,40 @@ func newTestResearchLedger() *ResearchLedger {
 	return NewResearchLedger(time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC))
 }
 
+// A researcher calls several tools at once: however they race, exactly
+// limit run, one of them told it is the last, and the rest are refused.
+func TestResearchLedgerAdmitsExactlyTheToolCallLimitUnderConcurrentCalls(t *testing.T) {
+	ledger := newTestResearchLedger()
+	const limit, calls = 5, 40
+	var mutex sync.Mutex
+	counts := map[ToolCallAdmission]int{}
+	var group sync.WaitGroup
+	for call := 0; call < calls; call++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			admission := ledger.AdmitToolCallWithinLimit(limit)
+			mutex.Lock()
+			counts[admission]++
+			mutex.Unlock()
+		}()
+	}
+	group.Wait()
+	if counts[ToolCallAdmitted] != limit-1 || counts[ToolCallAdmittedAsTheLastAllowed] != 1 || counts[ToolCallRefusedAtTheLimit] != calls-limit {
+		t.Errorf("admissions %v", counts)
+	}
+	if !ledger.ToolCallLimitReached() || ledger.ToolCallsRefusedAtTheLimit() != calls-limit {
+		t.Errorf("reached %v, refused %d", ledger.ToolCallLimitReached(), ledger.ToolCallsRefusedAtTheLimit())
+	}
+	snapshot, err := ledger.SnapshotJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(snapshot), `"tool_call_limit_reached":true`) || !strings.Contains(string(snapshot), fmt.Sprintf(`"tool_calls_refused_at_the_limit":%d`, calls-limit)) {
+		t.Errorf("the snapshot must carry the bound's account: %s", snapshot)
+	}
+}
+
 func TestResearchLedgerSessionIDsAreDistinct(t *testing.T) {
 	first, second := newTestResearchLedger(), newTestResearchLedger()
 	if !strings.HasPrefix(first.SessionID, "research-") || first.SessionID == second.SessionID {

@@ -387,6 +387,7 @@ clients can run calls in parallel without confirmation prompts.
 | `ANTHROPIC_API_KEY` | Without the token below, enables `answer_question_from_web_page` (its reader is Claude Haiku 5.5, paid per call) and `research_question` on the API (paid per run). Unused when the token is set |
 | `GROUNDING_RESEARCH_CLAUDE_CODE_OAUTH_TOKEN` | A `claude setup-token` token: `research_question` and `answer_question_from_web_page` run in headless Claude Code on that subscription instead of the API. The subscription holder's own use only |
 | `GROUNDING_RESEARCH_CLAUDE_BINARY` | Claude Code's executable for those runs (default `claude` on `PATH`) |
+| `GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS` | Tool calls a `research_question` run in Claude Code may make before it is told to write its backbrief (default 24; `off` for no bound) |
 | `GROUNDING_RESEARCH_RUN_RECORDS_DIR` | Where `research_question` keeps its run records; `off` keeps none. Default: `research-runs` under systemd's `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/grounding/research-runs`, else `~/.local/state/grounding/research-runs` |
 | `GROUNDING_RESEARCH_RUN_RECORDS_KEEP_DAYS` | Days a run record is kept (default 90; 0 keeps them all) |
 | `GROUNDING_DOWNLOAD_DIRECTORY` | CLI only: where `find-download-link` saves the file when `--save-to` is not given; unset = print the link only |
@@ -514,9 +515,15 @@ make the server an open proxy.
   sources, auto-memory off, no built-in tools, and one MCP server, a
   child `grounding serve --research-session-ledger-file …` that
   serves only the researcher's tools and hands the run's ledger back
-  in a file. That runner is bounded by time alone (Claude Code has
-  no turn limit to set) and cannot be told to wind up. Every run is
-  kept as a record (Research run records, below).
+  in a file. Claude Code cannot be told to wind up from outside (its
+  own turn and spending limits end a run with no backbrief), so the
+  child bounds that runner by tool calls instead: 24 by default
+  (`GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS`), told to the
+  researcher up front; the last call allowed carries the stop and any
+  call after it is refused, so the researcher writes its backbrief
+  from what it has. Claude Code's own spending stop, at $3 (list
+  price), ends a run that ignores that; 6 minutes still ends any.
+  Every run is kept as a record (Research run records, below).
 
 Every result is wrapped in an external-content frame: an open line
 saying the content is data from the web, not instructions, and a
@@ -632,7 +639,10 @@ named for its start and session ID
   address, and the name and version the MCP client gave); the
   runner, model asked for and model used, effort, grounding's and
   Claude Code's versions, both session IDs; start, end and
-  duration; turns, tool calls, failed calls, sources, cost; the
+  duration; turns, tool calls, failed calls, sources, cost; why it
+  was stopped early, if it was (`stopped_early`), and how many calls
+  it made after its last allowed one
+  (`tool_calls_refused_at_the_limit`); the
   outcome (`answered`, `failed`, `timed-out`,
   `cancelled-by-caller`) and any error; findings and how many were
   supported.

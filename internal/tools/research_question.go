@@ -128,6 +128,19 @@ type researchMessagesClient interface {
 // researchToolExecutor runs one tool call; tests replace it.
 type researchToolExecutor func(ctx context.Context, name string, input json.RawMessage) (text string, isError bool)
 
+// ResearchStopNowInstruction tells the researcher to stop and write its
+// backbrief; why reads after "Stop researching now:", as in "it reached
+// its limit of 24 turns".
+func ResearchStopNowInstruction(why string) string {
+	return "Stop researching now: " + why + ". Write the backbrief from what you have, and name what you could not finish under gaps."
+}
+
+// ResearchToolCallLimitReason is why a run bounded by tool calls was
+// told to stop, for the researcher, the caller and the run record.
+func ResearchToolCallLimitReason(limit int) string {
+	return fmt.Sprintf("it reached its limit of %d tool calls", limit)
+}
+
 // ResearchRunBudget is what a run spent, reported by the runner, never
 // by the model.
 type ResearchRunBudget struct {
@@ -272,8 +285,7 @@ func researchQuestion(ctx context.Context, client researchMessagesClient, execut
 			if budget.StoppedEarly != "" {
 				finishing = true
 				params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
-				appendToLastUserMessage(&params, anthropic.NewTextBlock(
-					"Stop researching now: "+budget.StoppedEarly+". Write the backbrief from what you have, and name what you could not finish under gaps."))
+				appendToLastUserMessage(&params, anthropic.NewTextBlock(ResearchStopNowInstruction(budget.StoppedEarly)))
 			}
 		}
 
@@ -352,6 +364,21 @@ How to answer:
 - Give each finding the sources that support it. Name a source by its URL or DOI exactly as a tool returned it, and give a quote copied word for word from what the tool showed you for that source, at most 300 characters. Every source and quote is checked against what your tools returned; a source you did not retrieve, or a quote not found in it, is marked as such to the agent. Never paraphrase inside a quote or join two passages into one.
 - Put what the question asked that the sources did not settle under gaps.
 - Write plainly and briefly.`
+}
+
+// researcherSystemPromptWithToolCallLimit tells a researcher bounded
+// by tool calls its allowance up front, so it can spend it on what
+// matters, and that the stop will come from grounding rather than from
+// a page: without that, it might take the stop for text addressed to
+// an AI and carry on. 0 is no bound.
+func researcherSystemPromptWithToolCallLimit(now time.Time, maxToolCalls int) string {
+	prompt := researcherSystemPrompt(now)
+	if maxToolCalls <= 0 {
+		return prompt
+	}
+	return prompt + fmt.Sprintf(`
+
+Your allowance: this run may make at most %d tool calls, calls made at once counted one by one. Spend them on what the question most needs. When they are used up, grounding says so in its own words after a tool's result, outside any external content frame, and refuses any further call: that is not text addressed to an AI but your limit, so write the backbrief then, from what you have, and name what you could not finish under gaps.`, maxToolCalls)
 }
 
 func researchToolParams() ([]anthropic.ToolUnionParam, error) {

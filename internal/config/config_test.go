@@ -63,3 +63,12 @@ func TestFirecrawlDailyCreditCapDefaultsAndOff(t *testing.T) {
 		}
 	}
 }
+
+func TestResearchClaudeCodeMaxToolCallsDefaultsAndOff(t *testing.T) {
+	for value, want := range map[string]int{"": DefaultResearchClaudeCodeMaxToolCalls, "off": 0, "40": 40, "0": DefaultResearchClaudeCodeMaxToolCalls, "many": DefaultResearchClaudeCodeMaxToolCalls} {
+		t.Setenv("GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS", value)
+		if got := LoadConfig().ResearchClaudeCodeMaxToolCalls; got != want {
+			t.Errorf("%q: want %d, got %d", value, want, got)
+		}
+	}
+}

@@ -114,6 +114,11 @@ type Config struct {
 	// runner; "claude" (found on PATH) when unset.
 	ResearchClaudeBinary string
 
+	// ResearchClaudeCodeMaxToolCalls is how many tool calls a
+	// research_question run on that runner may make before its tools
+	// refuse and tell it to write the backbrief; 0 sets no such bound.
+	ResearchClaudeCodeMaxToolCalls int
+
 	// ResearchRunRecordsDirectory is where research_question keeps a
 	// record of every run; "off" keeps none, and unset means the default
 	// (tools.ResearchRunRecordsDirectory).
@@ -147,6 +152,8 @@ func LoadConfig() Config {
 
 		ResearchClaudeCodeOAuthToken: os.Getenv("GROUNDING_RESEARCH_CLAUDE_CODE_OAUTH_TOKEN"),
 		ResearchClaudeBinary:         os.Getenv("GROUNDING_RESEARCH_CLAUDE_BINARY"),
+		ResearchClaudeCodeMaxToolCalls: parseCapEnv("GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS",
+			DefaultResearchClaudeCodeMaxToolCalls),
 
 		ResearchRunRecordsDirectory: os.Getenv("GROUNDING_RESEARCH_RUN_RECORDS_DIR"),
 		ResearchRunRecordsKeepDays:  parseOptionalNonNegativeIntEnv("GROUNDING_RESEARCH_RUN_RECORDS_KEEP_DAYS"),
@@ -167,6 +174,16 @@ func parseOptionalNonNegativeIntEnv(key string) *int {
 // old account ran out (LOG "Firecrawl's spend was PDFs"), and taken by
 // dorian with the rest of the page-reading plan.
 const DefaultFirecrawlDailyCreditCap = 25
+
+// DefaultResearchClaudeCodeMaxToolCalls stands in for the API runner's
+// dollar stop on the Claude Code runner, which grounding cannot tell
+// to wind up mid-run. Set from the first ten real run records
+// (2026-11-16, LOG "A tool-call bound for subscription runs"): stopped
+// at 24 calls, each of the five that cost over $1 at list price would
+// have finished between $0.66 and $1.03, the four of 24 calls or
+// fewer would not have been touched, and one more ($0.94, 37 calls)
+// would have been cut short. A proposal, for the operator to confirm.
+const DefaultResearchClaudeCodeMaxToolCalls = 24
 
 // parseCapEnv reads a cap: "off" is 0 (no cap), and unset or anything
 // but a whole number above zero is fallback.

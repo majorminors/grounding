@@ -93,10 +93,13 @@ type ResearchRunRecord struct {
 	CostKnown         bool     `json:"cost_known"`
 	RunOnSubscription bool     `json:"run_on_subscription"`
 	StoppedEarly      string   `json:"stopped_early,omitempty"`
-	RefusalRetry      string   `json:"refusal_retry,omitempty"`
-	Findings          int      `json:"findings"`
-	FindingsSupported int      `json:"findings_supported"`
-	TextAddressedToAI int      `json:"text_addressed_to_ai"`
+	// ToolCallsRefusedAtTheLimit counts the calls a Claude Code run
+	// made after its last allowed one: how well it heeded the stop.
+	ToolCallsRefusedAtTheLimit int    `json:"tool_calls_refused_at_the_limit,omitempty"`
+	RefusalRetry               string `json:"refusal_retry,omitempty"`
+	Findings                   int    `json:"findings"`
+	FindingsSupported          int    `json:"findings_supported"`
+	TextAddressedToAI          int    `json:"text_addressed_to_ai"`
 
 	claudeCodeStream    []byte
 	claudeCodeStderr    []byte

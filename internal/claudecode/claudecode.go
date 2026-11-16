@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -82,6 +83,12 @@ type Invocation struct {
 	MCPConfigFile string
 	AllowedTools  []string
 
+	// MaxBudgetUSD, when above zero, is Claude Code's own spending stop
+	// (--max-budget-usd), on its list-price estimate of the run's cost.
+	// It ends the run with an error_max_budget_usd result and no
+	// structured output, so it is a backstop, not a way to wind up.
+	MaxBudgetUSD float64
+
 	// AdditionalEnvironment is NAME=VALUE entries for the run's MCP
 	// servers. Each should be named so Claude Code itself will not act
 	// on it.
@@ -138,6 +145,9 @@ func (invocation Invocation) arguments() []string {
 	)
 	if invocation.MCPConfigFile != "" {
 		arguments = append(arguments, "--mcp-config", invocation.MCPConfigFile)
+	}
+	if invocation.MaxBudgetUSD > 0 {
+		arguments = append(arguments, "--max-budget-usd", strconv.FormatFloat(invocation.MaxBudgetUSD, 'f', 2, 64))
 	}
 	arguments = append(arguments, "--tools", "")
 	if len(invocation.AllowedTools) > 0 {

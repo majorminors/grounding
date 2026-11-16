@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,13 @@ func TestFakeClaudeCode(t *testing.T) {
 		ledger := NewResearchLedger(testResearchNow)
 		ledger.SessionID = serverArguments[4].(string)
 		ledger.RecordFetchedPage(emotionalLabourPage)
+		// The child's tool-call bound, as the child would hold it.
+		for index := range serverArguments {
+			if serverArguments[index] == "--research-session-max-tool-calls" {
+				limit, _ := strconv.Atoi(serverArguments[index+1].(string))
+				ledger.AdmitToolCallWithinLimit(limit)
+			}
+		}
 		ledger.CountToolCall("web_fetch", "")
 		ledger.WriteSnapshotFile(serverArguments[2].(string))
 	}
@@ -82,6 +90,9 @@ func TestFakeClaudeCode(t *testing.T) {
 	case "error":
 		os.Stdout.WriteString(initEvent)
 		os.Stdout.WriteString(`{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","result":"Not logged in · Please run /login"}`)
+	case "hard-spending-stop":
+		os.Stdout.WriteString(initEvent)
+		os.Stdout.WriteString(`{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":61,"total_cost_usd":3.02}`)
 	case "silent":
 		os.Stderr.WriteString("something went wrong before any output")
 	case "stops-before-its-result":
@@ -233,6 +244,65 @@ func TestClaudeCodeRunnerIsolatesClaudeCodeFromItsUsersSetupAndTheServersKeys(t 
 	encodedConfig, _ := json.Marshal(record.MCPConfig)
 	if strings.Contains(string(encodedConfig), "brave-secret") || !strings.Contains(string(encodedConfig), "${"+researchChildEnvironmentPrefix+"BRAVE_API_KEY}") {
 		t.Errorf("the MCP config must reference the backend key, never hold it: %s", encodedConfig)
+	}
+}
+
+func TestClaudeCodeRunnerRecordsAndReportsAToolCallLimitReached(t *testing.T) {
+	runner, recordFile := fakeClaudeRunner(t, "backbrief")
+	runner.maxToolCalls = 1
+	record := &ResearchRunRecord{}
+	out, err := runner.research(context.Background(), ResearchQuestionOptions{Question: "Who coined emotional labour?"}, testResearchNow, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := readFakeClaudeRecord(t, recordFile)
+	serverArguments := given.MCPConfig["mcpServers"].(map[string]any)["grounding"].(map[string]any)["args"].([]any)
+	if last := serverArguments[len(serverArguments)-2:]; last[0] != "--research-session-max-tool-calls" || last[1] != "1" {
+		t.Errorf("the child must be given the bound: %v", serverArguments)
+	}
+	if prompt := given.Parsed["--system-prompt"]; !strings.Contains(prompt, "at most 1 tool calls") || !strings.Contains(prompt, "not text addressed to an AI but your limit") {
+		t.Errorf("the researcher must be told its allowance, and whose words the stop is: %s", prompt)
+	}
+	if record.StoppedEarly != "it reached its limit of 1 tool calls" || record.Findings != 1 {
+		t.Errorf("the record must say the bound was reached, and keep the backbrief: %+v", record)
+	}
+	if !strings.Contains(out, "Stopped early: it reached its limit of 1 tool calls; see gaps.") {
+		t.Errorf("the caller must be told the run was stopped:\n%s", out)
+	}
+}
+
+func TestClaudeCodeRunnerWithoutAToolCallLimitGivesTheChildNone(t *testing.T) {
+	runner, recordFile := fakeClaudeRunner(t, "backbrief")
+	record := &ResearchRunRecord{}
+	if _, err := runner.research(context.Background(), ResearchQuestionOptions{Question: "q"}, testResearchNow, record); err != nil {
+		t.Fatal(err)
+	}
+	given := readFakeClaudeRecord(t, recordFile)
+	encodedConfig, _ := json.Marshal(given.MCPConfig)
+	if strings.Contains(string(encodedConfig), "max-tool-calls") || record.StoppedEarly != "" || strings.Contains(given.Parsed["--system-prompt"], "Your allowance") {
+		t.Errorf("no bound set, so none passed or reported: %s %q", encodedConfig, record.StoppedEarly)
+	}
+}
+
+func TestClaudeCodeRunnerSetsAndReportsItsHardSpendingStop(t *testing.T) {
+	runner, recordFile := fakeClaudeRunner(t, "hard-spending-stop")
+	_, err := runner.research(context.Background(), ResearchQuestionOptions{Question: "q"}, testResearchNow, &ResearchRunRecord{})
+	if err == nil || !strings.Contains(err.Error(), "hard spending stop of $3.00 at list price before it wrote a backbrief (61 turns)") {
+		t.Errorf("got %v", err)
+	}
+	if got := readFakeClaudeRecord(t, recordFile).Parsed["--max-budget-usd"]; got != "3.00" {
+		t.Errorf("--max-budget-usd = %q, want 3.00", got)
+	}
+}
+
+func TestClaudeCodeRunnerTakesItsToolCallLimitFromTheEnvironment(t *testing.T) {
+	t.Setenv("GROUNDING_RESEARCH_CLAUDE_CODE_MAX_TOOL_CALLS", "30")
+	runner, err := researchClaudeCodeRunnerFromConfig(config.LoadConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runner.maxToolCalls != 30 {
+		t.Errorf("maxToolCalls %d", runner.maxToolCalls)
 	}
 }
 

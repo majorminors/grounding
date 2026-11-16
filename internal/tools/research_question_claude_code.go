@@ -43,6 +43,13 @@ var researchChildBackendVariables = []string{
 	"CRAWL4AI_BASE_URL", "CRAWL4AI_API_TOKEN",
 }
 
+// researchQuestionClaudeCodeHardSpendingStopUSD is Claude Code's own
+// spending stop for a research run, at list price. The tool-call bound
+// is what winds a run up; this ends one that ignores it, without a
+// backbrief. Above any run seen so far ($1.96), so that it never stands
+// in for the bound.
+const researchQuestionClaudeCodeHardSpendingStopUSD = 3.00
+
 type researchClaudeCodeRunner struct {
 	// claudeCommand is the Claude Code executable and any leading
 	// arguments (tests run a stand-in).
@@ -52,6 +59,9 @@ type researchClaudeCodeRunner struct {
 	oauthToken      string
 	// backendEnvironment is each backend variable's value, by name.
 	backendEnvironment map[string]string
+	// maxToolCalls bounds a run's tool calls (the child enforces it);
+	// 0 sets no bound.
+	maxToolCalls int
 }
 
 func researchClaudeCodeRunnerFromConfig(cfg config.Config) (*researchClaudeCodeRunner, error) {
@@ -90,6 +100,7 @@ func researchClaudeCodeRunnerFromConfig(cfg config.Config) (*researchClaudeCodeR
 		groundingBinary:    groundingBinary,
 		oauthToken:         cfg.ResearchClaudeCodeOAuthToken,
 		backendEnvironment: backendEnvironment,
+		maxToolCalls:       cfg.ResearchClaudeCodeMaxToolCalls,
 	}, nil
 }
 
@@ -131,11 +142,12 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 		Directories:           directories,
 		Model:                 opts.Model,
 		Effort:                opts.Effort,
-		SystemPrompt:          researcherSystemPrompt(now),
+		SystemPrompt:          researcherSystemPromptWithToolCallLimit(now, runner.maxToolCalls),
 		JSONSchema:            schema,
 		Stdin:                 "The question:\n" + opts.Question,
 		MCPConfigFile:         mcpConfigFile,
 		AllowedTools:          allowedTools,
+		MaxBudgetUSD:          researchQuestionClaudeCodeHardSpendingStopUSD,
 		AdditionalEnvironment: runner.renamedBackendEnvironment(),
 	}.Run(runCtx)
 	runErr, duration := run.ExitError, run.Duration
@@ -146,6 +158,7 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 	record.ledger, _ = os.ReadFile(ledgerFile)
 	if partialLedger, err := ReadResearchLedgerSnapshotFile(ledgerFile); err == nil {
 		record.ToolCalls, record.FailedToolCalls, record.SourcesRetrieved = partialLedger.ToolCalls(), partialLedger.FailedToolCalls(), len(partialLedger.Sources())
+		record.StoppedEarly, record.ToolCallsRefusedAtTheLimit = runner.stoppedEarlyByToolCallLimit(partialLedger), partialLedger.ToolCallsRefusedAtTheLimit()
 	}
 	resultLine := record.fillFromClaudeCodeStream(run.Stdout)
 
@@ -172,6 +185,10 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 	}
 	record.Turns, record.CostUSD, record.CostKnown = result.NumTurns, result.TotalCostUSD, true
 	record.backbrief = result.StructuredOutput
+	if result.Subtype == "error_max_budget_usd" {
+		return "", fmt.Errorf("the researcher reached the hard spending stop of $%.2f at list price before it wrote a backbrief (%d turns)",
+			researchQuestionClaudeCodeHardSpendingStopUSD, result.NumTurns)
+	}
 	if !result.HasStructuredOutput() {
 		return "", fmt.Errorf("the Claude Code researcher did not finish with a backbrief (%s %s): %s",
 			result.Subtype, result.TerminalReason, firstCharacters(strings.TrimSpace(result.Result), 600))
@@ -190,11 +207,21 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 		Turns: result.NumTurns, ToolCalls: ledger.ToolCalls(), Duration: duration,
 		CostUSD: result.TotalCostUSD, CostKnown: true, RunOnSubscription: true,
 		SourcesRetrieved: len(ledger.Sources()), FailedToolCalls: ledger.FailedToolCalls(),
+		StoppedEarly: runner.stoppedEarlyByToolCallLimit(ledger),
 	}
 	record.fillFromBudget(budget)
 	verified := VerifyResearchBackbrief(backbrief, ledger)
 	record.fillFromVerifiedBackbrief(verified)
 	return renderResearchBackbrief(opts.Question, verified, budget), nil
+}
+
+// stoppedEarlyByToolCallLimit is why the run was told to stop, when the
+// child says it used every tool call allowed; "" otherwise.
+func (runner *researchClaudeCodeRunner) stoppedEarlyByToolCallLimit(ledger *ResearchLedger) string {
+	if runner.maxToolCalls > 0 && ledger.ToolCallLimitReached() {
+		return ResearchToolCallLimitReason(runner.maxToolCalls)
+	}
+	return ""
 }
 
 // fillFromClaudeCodeStream takes Claude Code's session ID, model and
@@ -235,6 +262,9 @@ func (runner *researchClaudeCodeRunner) childServeArguments(ledgerFile, sessionI
 	arguments := []string{"serve", "--research-session-ledger-file", ledgerFile, "--research-session-id", sessionID}
 	for _, questionURL := range URLsInText(question) {
 		arguments = append(arguments, "--research-session-fetchable-url", questionURL)
+	}
+	if runner.maxToolCalls > 0 {
+		arguments = append(arguments, "--research-session-max-tool-calls", strconv.Itoa(runner.maxToolCalls))
 	}
 	return arguments
 }
