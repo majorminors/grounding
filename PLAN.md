@@ -7,14 +7,12 @@ add-on's backend in the add-on.
 
 ## Up next
 
-- **Deploys that follow every repository a site is built from.**
-  The deployment engine gained push-then-deploy across repositories
-  (a site lists its code repositories, which rebuild on a push, and
-  its content repositories, which run a command): it is on the
-  engine's development branch and ships with its next release. Once
-  a deployment uses it, an add-on's server rebuilds on a push to
-  core with no pin to move, and core's push needs no hourly fetch to
-  reach it.
+- **See a push to core reach all three.** Push-then-deploy is in
+  use (LOG "Push, then deploy, in use"), and a push to the add-on
+  has been seen to rebuild its server alone. Core has not been
+  pushed since: at its next real commit, check that core's public
+  server and the add-on's server both report the new commit, and
+  that GitHub has it.
 - **Read the production logs after the split, on 2026-11-30.** The
   baseline to 2026-11-16 is done (LOG "The log baseline before the
   split"). Read both servers' logs (core's public server, and the

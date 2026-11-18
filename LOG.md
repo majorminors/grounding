@@ -1818,3 +1818,17 @@ operator's own agents use it).
   a backstop is wanted, set it well above anything seen (100 calls),
   not at the median.
 
+
+## Push, then deploy, in use (2026-11-18)
+
+- The deployment now uses the engine's push-then-deploy across
+  repositories: each server's site lists the repositories it is
+  built from, and the engine made the forge's webhooks for them.
+  The add-on no longer carries a pinned copy of core; its server
+  builds against core's current master.
+- A push to the add-on (`35061f1` in its repository) rebuilt the
+  add-on's server alone, in about four seconds, reporting
+  `35061f1+core.ca5b0f0`; core's server stayed on `ca5b0f0`.
+- The old webhook from before the switch-over is deleted. A push to
+  core has not been seen yet (PLAN, "See a push to core reach all
+  three").
