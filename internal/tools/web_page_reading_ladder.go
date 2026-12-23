@@ -23,12 +23,12 @@ import (
 //     checks, held to a daily credit cap.
 //
 // It climbs when a rung is blocked (a bot check or block page, nothing
-// but a cookie or consent notice, HTTP 401, 403, 429 or 5xx, a failed
-// render, no readable text) or reads a
-// page with almost no text outside its links (a sign-in wall, or a page
-// built by JavaScript). It stops at once on what no browser changes: an
-// address that is not public, a page that is not there, a file that is
-// not text.
+// but a cookie or consent notice, HTTP 403 or 5xx, a failed render, no
+// readable text) or reads a page with almost no text outside its links
+// (a sign-in wall, or a page built by JavaScript). It stops at once when
+// the site answers HTTP 401, 429 or 451 (web_page_not_read.go says why
+// those), and on what no browser changes: an address that is not public,
+// a page that is not there, a file that is not text.
 //
 // Firecrawl is for what is hard. When crawl4ai rendered the page and
 // still found little text, that is the page, and it is returned with a
@@ -43,10 +43,11 @@ import (
 type webPageRungOutcome int
 
 const (
-	webPageRungRead     webPageRungOutcome = iota // the page's text
-	webPageRungDoubtful                           // text, but almost none outside links: try a browser, keep this
-	webPageRungBlocked                            // no text worth having: climb
-	webPageRungFinal                              // nothing another renderer would change: stop
+	webPageRungRead          webPageRungOutcome = iota // the page's text
+	webPageRungDoubtful                                // text, but almost none outside links: try a browser, keep this
+	webPageRungBlocked                                 // no text worth having: climb
+	webPageRungFinal                                   // nothing another renderer would change: stop
+	webPageRungStoppedBySite                           // HTTP 401, 429 or 451: stop, and say so
 )
 
 // webPageRungResult is what one rung made of the page, and why.
@@ -56,10 +57,13 @@ type webPageRungResult struct {
 	err     error
 	// reason completes "the plain fetch ...", "crawl4ai ...".
 	reason string
+	// turnedAway is set on a blocked rung when the site did it: a bot
+	// check, a block page or HTTP 403.
+	turnedAway bool
 }
 
 // judgeWebPageRung sorts a rung's text or error.
-func judgeWebPageRung(text *WebPageText, err error) webPageRungResult {
+func judgeWebPageRung(renderer string, text *WebPageText, err error) webPageRungResult {
 	if err != nil {
 		var final finalReadingError
 		var httpErr *backends.HTTPError
@@ -69,8 +73,18 @@ func judgeWebPageRung(text *WebPageText, err error) webPageRungResult {
 		case errors.Is(err, backends.ErrFirecrawlDailyCreditCapSpent):
 			return webPageRungResult{outcome: webPageRungBlocked, err: err, reason: "was not tried: " + err.Error()}
 		case errors.As(err, &httpErr):
-			if webPageStatusAnotherRendererMayGetPast(httpErr.StatusCode) {
-				return webPageRungResult{outcome: webPageRungBlocked, err: err, reason: fmt.Sprintf("was answered HTTP %d", httpErr.StatusCode)}
+			reason := fmt.Sprintf("was answered HTTP %d", httpErr.StatusCode)
+			if meaning, stops := webPageStatusesThatStopTheRead[httpErr.StatusCode]; stops {
+				return stoppedWebPageRung(renderer, reason+" ("+meaning+")")
+			}
+			if httpErr.StatusCode == 403 {
+				return webPageRungResult{outcome: webPageRungBlocked, err: err, reason: reason, turnedAway: true}
+			}
+			if httpErr.StatusCode >= 500 && serverErrorIsABotCheck(httpErr.Body) {
+				return webPageRungResult{outcome: webPageRungBlocked, err: err, reason: reason + " with a bot check", turnedAway: true}
+			}
+			if httpErr.StatusCode >= 500 {
+				return webPageRungResult{outcome: webPageRungBlocked, err: err, reason: reason}
 			}
 			return webPageRungResult{outcome: webPageRungFinal, err: err}
 		default:
@@ -78,7 +92,7 @@ func judgeWebPageRung(text *WebPageText, err error) webPageRungResult {
 		}
 	}
 	if phrase := botCheckOrBlockPagePhrase(text.Text); phrase != "" {
-		return webPageRungResult{outcome: webPageRungBlocked, reason: fmt.Sprintf("was served a bot check or block page (it says %q)", phrase)}
+		return webPageRungResult{outcome: webPageRungBlocked, turnedAway: true, reason: fmt.Sprintf("was served a bot check or block page (it says %q)", phrase)}
 	}
 	if strings.Contains(text.ContentType, "html") && webPageIsOnlyACookieOrConsentNotice(text.Text, text.Title) {
 		return webPageRungResult{outcome: webPageRungBlocked, reason: webPageOnlyACookieOrConsentNoticeReason}
@@ -87,14 +101,6 @@ func judgeWebPageRung(text *WebPageText, err error) webPageRungResult {
 		return webPageRungResult{outcome: webPageRungDoubtful, text: text, reason: "found almost no text outside the page's links"}
 	}
 	return webPageRungResult{outcome: webPageRungRead, text: text}
-}
-
-// webPageStatusAnotherRendererMayGetPast: 401, 403 and 429 are what
-// anti-bot services answer a robot with, and 5xx includes Cloudflare's
-// challenge (503); 404, 410 and the like mean the page is not there,
-// which no browser changes.
-func webPageStatusAnotherRendererMayGetPast(statusCode int) bool {
-	return statusCode == 401 || statusCode == 403 || statusCode == 429 || statusCode >= 500
 }
 
 // readWebPageTextByClimbingTheLadder is the "auto" renderer.
@@ -106,12 +112,15 @@ func (readers webPageReaders) readWebPageTextByClimbingTheLadder(ctx context.Con
 	switch plain.outcome {
 	case webPageRungRead:
 		return plain.text, nil
+	case webPageRungStoppedBySite:
+		return nil, plain.err
 	case webPageRungFinal:
 		return nil, explainedFetchError(plain.err)
 	case webPageRungDoubtful:
 		doubtful = plain.text
 	}
 	whyNot = append(whyNot, "the plain fetch "+plain.reason)
+	turnedAway := plain.turnedAway
 
 	if readers.crawl4ai.Configured() {
 		rendered := readers.tryRung(ctx, pageURL, WebFetchRendererCrawl4AI, readers.readWithCrawl4AI, entry)
@@ -120,10 +129,13 @@ func (readers webPageReaders) readWebPageTextByClimbingTheLadder(ctx context.Con
 			// A page crawl4ai rendered and still found thin is thin:
 			// Firecrawl would render the same page.
 			return webPageTextWithLadderNotes(rendered.text, whyNot, rendered.outcome == webPageRungDoubtful), nil
+		case webPageRungStoppedBySite:
+			return keptTextOrStopped(doubtful, "crawl4ai", rendered)
 		case webPageRungFinal:
 			return nil, explainedFetchError(rendered.err)
 		}
 		whyNot = append(whyNot, "crawl4ai "+rendered.reason)
+		turnedAway = turnedAway || rendered.turnedAway
 	} else {
 		whyNot = append(whyNot, "crawl4ai is not set up here")
 		entry.addRungNotAttempted(WebFetchRendererCrawl4AI, "not set up")
@@ -136,11 +148,16 @@ func (readers webPageReaders) readWebPageTextByClimbingTheLadder(ctx context.Con
 	case !readers.firecrawl.Configured():
 		whyNot = append(whyNot, "Firecrawl is not set up here")
 		entry.addRungNotAttempted(WebFetchRendererFirecrawl, "not set up")
+	case turnedAway && readers.retryThroughProxiesOff:
+		whyNot = append(whyNot, webPageProxiesOffReason)
+		entry.addRungNotAttempted(WebFetchRendererFirecrawl, "proxies turned off")
 	default:
 		paid := readers.tryRung(ctx, pageURL, WebFetchRendererFirecrawl, readers.readWithFirecrawl, entry)
 		switch paid.outcome {
 		case webPageRungRead, webPageRungDoubtful:
 			return webPageTextWithLadderNotes(paid.text, whyNot, paid.outcome == webPageRungDoubtful), nil
+		case webPageRungStoppedBySite:
+			return keptTextOrStopped(doubtful, "Firecrawl", paid)
 		case webPageRungFinal:
 			return nil, explainedFetchError(paid.err)
 		}
@@ -150,7 +167,19 @@ func (readers webPageReaders) readWebPageTextByClimbingTheLadder(ctx context.Con
 	if doubtful != nil {
 		return webPageTextWithLadderNotes(doubtful, whyNot[1:], true), nil
 	}
-	return nil, fmt.Errorf("no renderer could read the page: %s", strings.Join(whyNot, "; "))
+	return nil, &webPageNotReadError{Beginning: "no renderer could read the page", Reason: strings.Join(whyNot, "; ")}
+}
+
+// webPageProxiesOffReason says why Firecrawl was passed over.
+const webPageProxiesOffReason = "Firecrawl is not used here on a site that turned grounding away (GROUNDING_RETRY_THROUGH_PROXIES is off)"
+
+// keptTextOrStopped ends the climb at a browser the site stopped. Thin
+// text the plain fetch was given is kept, with the reason said.
+func keptTextOrStopped(doubtful *WebPageText, renderer string, stopped webPageRungResult) (*WebPageText, error) {
+	if doubtful == nil {
+		return nil, stopped.err
+	}
+	return webPageTextWithLadderNotes(doubtful, []string{renderer + " " + stopped.reason}, true), nil
 }
 
 // tryRung reads the page with one renderer, judges the result and logs
@@ -158,7 +187,7 @@ func (readers webPageReaders) readWebPageTextByClimbingTheLadder(ctx context.Con
 func (readers webPageReaders) tryRung(ctx context.Context, pageURL, renderer string, read func(context.Context, string) (*WebPageText, error), entry *webPageReadLogEntry) webPageRungResult {
 	started := time.Now()
 	text, err := read(ctx, pageURL)
-	result := judgeWebPageRung(text, err)
+	result := judgeWebPageRung(renderer, text, err)
 	entry.addRung(renderer, result, text, err, time.Since(started))
 	return result
 }

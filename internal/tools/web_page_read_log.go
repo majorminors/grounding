@@ -26,14 +26,15 @@ import (
 // read; it is said on stderr.
 
 const (
-	webPageReadLogSubdirectory     = "page-reads"
-	webPageReadLogBeginningRunes   = 300
-	webPageReadLogReasonMaxRunes   = 300
-	webPageReadOutcomeRead         = "read"
-	webPageReadOutcomeThin         = "thin"
-	webPageReadOutcomeBlocked      = "blocked"
-	webPageReadOutcomeStopped      = "stopped"
-	webPageReadOutcomeNotAttempted = "not-tried"
+	webPageReadLogSubdirectory      = "page-reads"
+	webPageReadLogBeginningRunes    = 300
+	webPageReadLogReasonMaxRunes    = 300
+	webPageReadOutcomeRead          = "read"
+	webPageReadOutcomeThin          = "thin"
+	webPageReadOutcomeBlocked       = "blocked"
+	webPageReadOutcomeStopped       = "stopped"
+	webPageReadOutcomeStoppedBySite = "stopped-by-site"
+	webPageReadOutcomeNotAttempted  = "not-tried"
 )
 
 // webPageReadLogEntry is one line of the log.
@@ -88,6 +89,8 @@ func (entry *webPageReadLogEntry) addRung(renderer string, result webPageRungRes
 		rung.Outcome, rung.Reason = webPageReadOutcomeThin, result.reason
 	case webPageRungBlocked:
 		rung.Outcome, rung.Reason = webPageReadOutcomeBlocked, result.reason
+	case webPageRungStoppedBySite:
+		rung.Outcome, rung.Reason = webPageReadOutcomeStoppedBySite, result.reason
 	case webPageRungFinal:
 		rung.Outcome = webPageReadOutcomeStopped
 	}

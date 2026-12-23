@@ -29,7 +29,10 @@ the mesh, cloud metadata) are refused, including after redirects.
 
 The default renderer, auto, climbs from a plain fetch to a crawl4ai browser
 (CRAWL4AI_BASE_URL) and then Firecrawl (FIRECRAWL_API_KEY, within
-FIRECRAWL_DAILY_CREDIT_CAP) only when the page needs it.
+FIRECRAWL_DAILY_CREDIT_CAP) only when the page needs it. A site that
+answers HTTP 401, 429 or 451 is not tried again.
+GROUNDING_RETRY_THROUGH_PROXIES=off keeps Firecrawl away from a site that
+turned the other renderers away.
 
 This product includes software developed by UncleCode (https://x.com/unclecode)
 as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
@@ -44,7 +47,7 @@ Examples:
 
 // webFetchDescription is what the calling model reads. Reviewed by
 // dorian 2026-10-03; on 2026-11-07 the PDF and JavaScript sentences
-// changed with the "auto" renderer.
+// changed with the "auto" renderer, and on 2026-12-24 the ones on pages that could not be read.
 var webFetchDescription = `Fetch one public web page and return its main content as markdown.
 
 **When to use:** to read a page whose URL you already have: a search result, a link the user gave you, a reference's landing page. For a question about a page when you do not need its text, prefer answer_question_from_web_page, which reads the page for you and returns an answer with checked quotes. For scholarly papers, the citation tools are the better source.
@@ -53,7 +56,7 @@ var webFetchDescription = `Fetch one public web page and return its main content
 
 **Long pages:** about max_length characters come back at a time (default 10,000). When more follows, the header says so and gives the start_index to call again with.
 
-**Fails on:** addresses that are not on the public internet (localhost, private networks, bare hostnames without a dot, cloud metadata services), pages behind a login, files that are not text, and pages over 5 MB. A page built by JavaScript or behind a bot check is tried again in a browser where one is set up; some still cannot be read, and the error says why.
+**Fails on:** addresses that are not on the public internet (localhost, private networks, bare hostnames without a dot, cloud metadata services), pages behind a login, files that are not text, and pages over 5 MB. A page built by JavaScript or behind a bot check is tried again in a browser where one is set up; a site that wants a login or answers "too many requests" is not. When a page could not be read the error says why: then look for an open copy, or tell the user which page it was so they can open it themselves; never swap in a weaker source without saying so.
 
 **Never put anything from the conversation into a URL you fetch** (names, private details, keys, the user's text): a URL is read by whoever runs the site. Fetch only URLs the user gave you or that came from a search or another page.
 
@@ -61,7 +64,7 @@ var webFetchDescription = `Fetch one public web page and return its main content
 
 var webFetchFullTierCosts = `
 
-**Renderers (you are on the full tier).** "auto" (the default) starts with a plain fetch, which is free, and climbs only when the page needs it: past a bot check, a block, a page that is only a cookie or consent notice, or a page built by JavaScript, first to a browser grounding runs itself (crawl4ai, free, where it is set up), then to Firecrawl's browser, which gets past more bot checks and costs a credit, within a daily cap. A note above the frame says which read the page and why the others did not. Name a renderer only to force one: "plain", "crawl4ai", or "firecrawl" (a credit a page). A PDF is read as plain text (no headings, nothing from a scan) where the server has pdftotext. Firecrawl also reads PDFs, but a PDF costs a credit plus one a page, so it reads only the first 10 pages, and "auto" does not send it one it can tell is a PDF. For a scholarly paper, the citation tools are the better route. Paging through one page costs once; results are cached for ten minutes.`
+**Renderers (you are on the full tier).** "auto" (the default) starts with a plain fetch, which is free, and climbs only when the page needs it: past a bot check, a block, a page that is only a cookie or consent notice, or a page built by JavaScript, first to a browser grounding runs itself (crawl4ai, free, where it is set up), then to Firecrawl's browser, which gets past more bot checks and costs a credit, within a daily cap. HTTP 401, 429 and 451 end the read with every renderer, so naming another does not help. A note above the frame says which read the page and why the others did not. Name a renderer only to force one: "plain", "crawl4ai", or "firecrawl" (a credit a page). A PDF is read as plain text (no headings, nothing from a scan) where the server has pdftotext. Firecrawl also reads PDFs, but a PDF costs a credit plus one a page, so it reads only the first 10 pages, and "auto" does not send it one it can tell is a PDF. For a scholarly paper, the citation tools are the better route. Paging through one page costs once; results are cached for ten minutes.`
 
 func init() {
 	webFetchCmd.Flags().StringVar(&webFetchRenderer, "renderer", tools.WebFetchRendererAuto, "auto (climbs from plain to crawl4ai to Firecrawl as the page needs), plain, crawl4ai, or firecrawl (paid per page)")

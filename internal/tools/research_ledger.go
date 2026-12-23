@@ -64,6 +64,17 @@ type ResearchLedgerSource struct {
 	RedirectedToURLs []string `json:"redirected_to_urls,omitempty"`
 }
 
+// ResearchUnopenedPage is a page the run asked for and no renderer could read.
+type ResearchUnopenedPage struct {
+	URL    string `json:"url"`
+	Reason string `json:"reason"`
+	// Title, DOI and OpenAccessURL are what the run's other tools
+	// returned about the page, when they did.
+	Title         string `json:"title,omitempty"`
+	DOI           string `json:"doi,omitempty"`
+	OpenAccessURL string `json:"open_access_url,omitempty"`
+}
+
 // ResearchLedger records one run. It is safe for concurrent use, since
 // a model may call several tools at once.
 type ResearchLedger struct {
@@ -76,6 +87,7 @@ type ResearchLedger struct {
 	// failedToolCalls holds a line for each that failed.
 	toolCalls       int
 	failedToolCalls []string
+	unopenedPages   []ResearchUnopenedPage
 	// Lookups into sources, by normalised URL and by DOI.
 	sourceIndexByComparableURL map[string]int
 	sourceIndexByDOI           map[string]int
@@ -199,6 +211,7 @@ func (ledger *ResearchLedger) RecordWebResults(toolName string, results []backen
 // RecordFetchedPage records a page web_fetch read. A redirect's final
 // address is recorded beside the requested one as the same source.
 func (ledger *ResearchLedger) RecordFetchedPage(page *WebPageText) {
+	ledger.forgetUnopened(page.RequestedURL)
 	ledger.Record("web_fetch", ResearchLedgerEntry{
 		URL: page.RequestedURL, Title: page.Title, Text: page.Text,
 	})
@@ -215,6 +228,45 @@ func (ledger *ResearchLedger) RecordFetchedPage(page *WebPageText) {
 		}
 		ledger.mutex.Unlock()
 	}
+}
+
+// RecordUnopenedPage keeps a page that could not be read, once per page.
+func (ledger *ResearchLedger) RecordUnopenedPage(pageURL, reason string) {
+	ledger.forgetUnopened(pageURL)
+	ledger.mutex.Lock()
+	defer ledger.mutex.Unlock()
+	ledger.unopenedPages = append(ledger.unopenedPages, ResearchUnopenedPage{URL: strings.TrimSpace(pageURL), Reason: reason})
+}
+
+// forgetUnopened drops a page from the list: a site that answered 429 may
+// serve the page later in the run.
+func (ledger *ResearchLedger) forgetUnopened(pageURL string) {
+	ledger.mutex.Lock()
+	defer ledger.mutex.Unlock()
+	var kept []ResearchUnopenedPage
+	for _, refused := range ledger.unopenedPages {
+		if comparableResearchURL(refused.URL) != comparableResearchURL(pageURL) {
+			kept = append(kept, refused)
+		}
+	}
+	ledger.unopenedPages = kept
+}
+
+// UnopenedPages are the pages the run could not read, each with
+// what the ledger knows of it, open-access copy included.
+func (ledger *ResearchLedger) UnopenedPages() []ResearchUnopenedPage {
+	ledger.mutex.Lock()
+	unopenedPages := append([]ResearchUnopenedPage(nil), ledger.unopenedPages...)
+	ledger.mutex.Unlock()
+	for index := range unopenedPages {
+		if source, found := ledger.SourceByURLOrDOI(unopenedPages[index].URL, ""); found {
+			unopenedPages[index].Title, unopenedPages[index].DOI = source.Title, source.DOI
+			if comparableResearchURL(source.OpenAccessURL) != comparableResearchURL(unopenedPages[index].URL) {
+				unopenedPages[index].OpenAccessURL = source.OpenAccessURL
+			}
+		}
+	}
+	return unopenedPages
 }
 
 // ErrURLNotFromResearchResults is the refusal web_fetch gives in a
@@ -358,6 +410,7 @@ type ResearchLedgerSnapshot struct {
 	StartedAt       time.Time              `json:"started_at"`
 	ToolCalls       int                    `json:"tool_calls"`
 	FailedToolCalls []string               `json:"failed_tool_calls,omitempty"`
+	UnopenedPages   []ResearchUnopenedPage `json:"unopened_pages,omitempty"`
 	Sources         []ResearchLedgerSource `json:"sources"`
 }
 
@@ -365,7 +418,8 @@ type ResearchLedgerSnapshot struct {
 func (ledger *ResearchLedger) SnapshotJSON() ([]byte, error) {
 	return json.Marshal(ResearchLedgerSnapshot{
 		SessionID: ledger.SessionID, StartedAt: ledger.StartedAt,
-		ToolCalls: ledger.ToolCalls(), FailedToolCalls: ledger.FailedToolCalls(), Sources: ledger.Sources(),
+		ToolCalls: ledger.ToolCalls(), FailedToolCalls: ledger.FailedToolCalls(),
+		UnopenedPages: ledger.UnopenedPages(), Sources: ledger.Sources(),
 	})
 }
 
@@ -397,6 +451,7 @@ func ReadResearchLedgerSnapshotFile(path string) (*ResearchLedger, error) {
 	ledger.SessionID = snapshot.SessionID
 	ledger.toolCalls = snapshot.ToolCalls
 	ledger.failedToolCalls = snapshot.FailedToolCalls
+	ledger.unopenedPages = snapshot.UnopenedPages
 	for _, source := range snapshot.Sources {
 		for index, toolName := range source.RetrievedBy {
 			entry := ResearchLedgerEntry{URL: source.URL, DOI: source.DOI, Title: source.Title, OpenAccessURL: source.OpenAccessURL}

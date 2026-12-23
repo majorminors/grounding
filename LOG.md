@@ -1832,3 +1832,29 @@ operator's own agents use it).
 - The old webhook from before the switch-over is deleted. A push to
   core has not been seen yet (PLAN, "See a push to core reach all
   three").
+
+## Pages that could not be opened (2026-12-24)
+
+- A page grounding cannot read used to cost the caller an error and
+  nothing more, and a researcher moved on to whatever it could read.
+  Now the error says the page was not read and what to do instead (an
+  open copy, or the user's own browser), and in a research run the
+  ledger keeps each one and the backbrief lists them, with any
+  open-access copy known. The list is grounding's doing, not the
+  model's; the prompt also asks it to say under gaps what an unopened
+  page would have settled.
+- HTTP 401, 429 and 451 now end the read, on any rung. A renderer
+  asked for by name runs after a plain fetch, at the cost of one more
+  request to the site, so that naming one is no way round those.
+- Bot checks and 403 climb as before, Firecrawl's proxies included. A
+  first draft, never pushed, ended the read there too; it was Claude's
+  proposal. dorian's view: people who delegate to an agent are using an
+  authorised actor on their behalf, an agent is not a bot, and
+  Firecrawl is there for its proxies. The draft also shut out a free,
+  open-access Nature paper. To be tried this way and watched.
+- What that leaves open: some sites' terms forbid automated access
+  whoever asked, and a 403 is sometimes meant. So an operator can turn
+  the last step off (`GROUNDING_RETRY_THROUGH_PROXIES=off`).
+- Firecrawl hands back a block page as a success, with the site's
+  status in its metadata; that status is now read. Its own HTTP
+  errors (a wrong key, no credits) no longer pass for the site's.

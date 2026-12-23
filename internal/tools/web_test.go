@@ -260,8 +260,12 @@ func firecrawlPageReaders(t *testing.T, data map[string]any) webPageReaders {
 	t.Cleanup(server.Close)
 	backends.SetRateLimit("firecrawl", 1000, 10)
 	client := backends.NewClient()
+	// The plain fetch that asks the site first stays on this machine,
+	// and fails without being refused.
+	site := httptest.NewServer(answersStatus(http.StatusBadGateway))
+	t.Cleanup(site.Close)
 	return webPageReaders{
-		fetcher:   backends.NewWebPageFetcher(client),
+		fetcher:   backends.NewWebPageFetcher(client, backends.DialEveryHostAtForTests(strings.TrimPrefix(site.URL, "http://"))),
 		firecrawl: backends.NewFirecrawl(client, "fc-key").WithBaseURLForTests(server.URL),
 	}
 }

@@ -43,6 +43,17 @@ type FirecrawlBackend struct {
 	apiKey         string
 	baseURL        string
 	dailyCreditCap *firecrawlDailyCreditCap // nil: no cap
+	// basicProxiesOnly turns off Firecrawl's retry through "enhanced"
+	// proxies.
+	basicProxiesOnly bool
+}
+
+// WithBasicProxiesOnly keeps Firecrawl from answering a site's 401, 403
+// or 429 by trying again through its "enhanced" proxies, which is its
+// default (docs.firecrawl.dev/features/enhanced-mode, 2026-12-23).
+func (f *FirecrawlBackend) WithBasicProxiesOnly() *FirecrawlBackend {
+	f.basicProxiesOnly = true
+	return f
 }
 
 // NewFirecrawl creates a Firecrawl backend. An empty apiKey is allowed;
@@ -132,7 +143,7 @@ func (f *FirecrawlBackend) Scrape(ctx context.Context, pageURL string) (*Firecra
 	// asked for too. onlyMainContent is off: it filters what markdown is
 	// made from, not rawHtml, and markdown is read only for a document
 	// with no HTML to filter.
-	requestBody, err := json.Marshal(map[string]any{
+	scrapeRequest := map[string]any{
 		"url":             parsedURL.String(),
 		"formats":         []string{"rawHtml", "markdown"},
 		"onlyMainContent": false,
@@ -140,7 +151,13 @@ func (f *FirecrawlBackend) Scrape(ctx context.Context, pageURL string) (*Firecra
 		// parser object takes maxPages, and the answer's metadata then
 		// carries numPages (parsed) and totalPages (the true count).
 		"parsers": []map[string]any{{"type": "pdf", "maxPages": FirecrawlPDFMaxPagesParsed}},
-	})
+	}
+	if f.basicProxiesOnly {
+		// Left out otherwise: Firecrawl marks the parameter deprecated,
+		// so look again when its API moves on.
+		scrapeRequest["proxy"] = "basic"
+	}
+	requestBody, err := json.Marshal(scrapeRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +169,9 @@ func (f *FirecrawlBackend) Scrape(ctx context.Context, pageURL string) (*Firecra
 		Headers: map[string]string{"Authorization": "Bearer " + f.apiKey},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("firecrawl scrape error: %w", err)
+		// %v, not %w: an HTTP error here is Firecrawl's own (a wrong
+		// key, no credits left), and must not read as the site's answer.
+		return nil, fmt.Errorf("firecrawl scrape error: %v", err)
 	}
 
 	var response firecrawlScrapeResponse

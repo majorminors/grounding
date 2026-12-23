@@ -23,7 +23,7 @@ func TestWebFetchRefusesABotCheckServedAsThePage(t *testing.T) {
 			w.Write([]byte(page))
 		})
 		_, err := readers.fetchWebPage(context.Background(), WebFetchOptions{URL: base + "/article", Renderer: WebFetchRendererPlain})
-		if err == nil || !strings.Contains(err.Error(), "bot check or block page") || !strings.Contains(err.Error(), `renderer "auto"`) {
+		if err == nil || !strings.Contains(err.Error(), "bot check or block page") || !strings.Contains(err.Error(), `Renderer "auto"`) {
 			t.Errorf("%s: want a refusal naming the bot check and the auto renderer, got %v", name, err)
 		}
 		// With no browser set up, auto has nowhere to climb, and says so.
@@ -43,7 +43,7 @@ func TestWebFetchFirecrawlRefusesABlockPageItWasServed(t *testing.T) {
 		},
 	})
 	_, err := readers.fetchWebPage(context.Background(), WebFetchOptions{URL: "https://www.quora.com/What-is-the-meaning-of-life", Renderer: WebFetchRendererFirecrawl})
-	if err == nil || !strings.Contains(err.Error(), "served Firecrawl a bot check") || !strings.Contains(err.Error(), "no renderer here gets further") {
+	if err == nil || !strings.Contains(err.Error(), "Firecrawl was served a bot check") || !strings.Contains(err.Error(), "No renderer here gets further") {
 		t.Errorf("want a refusal saying Firecrawl was blocked too, got %v", err)
 	}
 }

@@ -83,6 +83,9 @@ type webPageReaders struct {
 	fetcher   *backends.WebPageFetcher
 	crawl4ai  *backends.Crawl4AIBackend // nil or unconfigured: no browser rung of our own
 	firecrawl *backends.FirecrawlBackend
+	// retryThroughProxiesOff keeps Firecrawl away from a page whose site
+	// turned the plain fetch or our own browser away.
+	retryThroughProxiesOff bool
 	// readLogDirectory is where each read is logged ("" for none, as in
 	// tests); readLogKeep how long a day's log is kept (0: forever).
 	readLogDirectory string
@@ -107,13 +110,18 @@ func webPageReadersFromConfig() webPageReaders {
 	if recordsDirectory := ResearchRunRecordsDirectory(cfg); recordsDirectory != "" {
 		readLogDirectory = filepath.Join(recordsDirectory, webPageReadLogSubdirectory)
 	}
+	firecrawl := backends.NewFirecrawl(firecrawlClient, cfg.FirecrawlAPIKey).
+		WithDailyCreditCap(cfg.FirecrawlDailyCreditCap, firecrawlCreditLedger)
+	if cfg.RetryThroughProxiesOff {
+		firecrawl.WithBasicProxiesOnly()
+	}
 	return webPageReaders{
-		readLogDirectory: readLogDirectory,
-		readLogKeep:      researchRunRecordsKeepDuration(cfg),
-		fetcher:          backends.NewWebPageFetcher(client),
-		crawl4ai:         backends.NewCrawl4AI(crawl4aiClient, cfg.Crawl4AIBaseURL, cfg.Crawl4AIAPIToken),
-		firecrawl: backends.NewFirecrawl(firecrawlClient, cfg.FirecrawlAPIKey).
-			WithDailyCreditCap(cfg.FirecrawlDailyCreditCap, firecrawlCreditLedger),
+		retryThroughProxiesOff: cfg.RetryThroughProxiesOff,
+		readLogDirectory:       readLogDirectory,
+		readLogKeep:            researchRunRecordsKeepDuration(cfg),
+		fetcher:                backends.NewWebPageFetcher(client),
+		crawl4ai:               backends.NewCrawl4AI(crawl4aiClient, cfg.Crawl4AIBaseURL, cfg.Crawl4AIAPIToken),
+		firecrawl:              firecrawl,
 	}
 }
 
@@ -132,6 +140,9 @@ func (readers webPageReaders) fetchWebPage(ctx context.Context, opts WebFetchOpt
 	}
 	page, err := readers.readWebPageText(ctx, "web_fetch", opts.URL, opts.Renderer)
 	if err != nil {
+		if notRead := webPageNotReadIn(err); notRead != nil && ledger != nil {
+			ledger.RecordUnopenedPage(opts.URL, notRead.Reason)
+		}
 		return "", err
 	}
 	if ledger != nil {
@@ -144,6 +155,8 @@ func (readers webPageReaders) fetchWebPage(ctx context.Context, opts WebFetchOpt
 // it to text, and logs the read (web_page_read_log.go). tool names the
 // tool that asked. "auto" (or none) climbs the ladder; a named renderer
 // is that rung alone, and says which other might read a page it cannot.
+// The plain fetch goes first even when a browser is named, so naming one
+// is no way round a site that asked us to stop (web_page_not_read.go).
 func (readers webPageReaders) readWebPageText(ctx context.Context, tool, pageURL, renderer string) (*WebPageText, error) {
 	pageURL = strings.TrimSpace(pageURL)
 	if pageURL == "" {
@@ -179,13 +192,33 @@ func (readers webPageReaders) readWebPageTextLogging(ctx context.Context, pageUR
 	default:
 		return nil, fmt.Errorf("unknown renderer %q (want auto, plain, crawl4ai or firecrawl)", renderer)
 	}
+	if renderer != WebFetchRendererPlain {
+		asked := readers.tryRung(ctx, pageURL, WebFetchRendererPlain, readers.readWithPlainFetch, entry)
+		if asked.outcome == webPageRungStoppedBySite {
+			return nil, asked.err
+		}
+		if renderer == WebFetchRendererFirecrawl && asked.turnedAway && readers.retryThroughProxiesOff {
+			entry.addRungNotAttempted(WebFetchRendererFirecrawl, "proxies turned off")
+			return nil, &webPageNotReadError{
+				Beginning: "the site turned the reader away",
+				Reason:    "the plain fetch " + asked.reason + "; " + webPageProxiesOffReason,
+			}
+		}
+	}
 	started := time.Now()
 	text, err := read(ctx, pageURL)
-	entry.addRung(renderer, judgeWebPageRung(text, err), text, err, time.Since(started))
+	result := judgeWebPageRung(renderer, text, err)
+	entry.addRung(renderer, result, text, err, time.Since(started))
+	if result.outcome == webPageRungStoppedBySite {
+		return nil, result.err
+	}
+	if result.turnedAway {
+		return nil, turnedAwayFromNamedRenderer(renderer, result.reason)
+	}
 	if err != nil {
 		return nil, explainedFetchError(err)
 	}
-	return webPageTextUnlessABotCheck(text)
+	return webPageTextUnlessOnlyAConsentNotice(text)
 }
 
 // readWithPlainFetch fetches the page itself, through the guarded
@@ -242,21 +275,20 @@ func (readers webPageReaders) readWithFirecrawl(ctx context.Context, pageURL str
 		if !rendered.FromCache {
 			text.firecrawlCreditsSpent = 1 + rendered.PDFPagesParsed
 		}
+		// Firecrawl hands back a block page's text with the site's
+		// status beside it. The text goes back too, for its credits.
+		if _, stops := webPageStatusesThatStopTheRead[rendered.StatusCode]; stops || rendered.StatusCode == 403 {
+			return text, &backends.HTTPError{StatusCode: rendered.StatusCode}
+		}
 	}
 	return text, err
 }
 
-// webPageTextUnlessABotCheck, for a renderer named by the caller,
-// refuses a bot check, a block page or a lone cookie or consent notice
-// served in place of the page, saying so, and notes a page with almost
-// no text outside its links, so none is mistaken for the page's content.
-func webPageTextUnlessABotCheck(text *WebPageText) (*WebPageText, error) {
-	if phrase := botCheckOrBlockPagePhrase(text.Text); phrase != "" {
-		if text.Renderer == WebFetchRendererFirecrawl {
-			return nil, fmt.Errorf("the site served Firecrawl a bot check or block page instead of the page (it says %q); no renderer here gets further", phrase)
-		}
-		return nil, fmt.Errorf("the site served %s a bot check or block page instead of the page (it says %q); renderer \"auto\" (the default) climbs to a browser that may get through", text.Renderer, phrase)
-	}
+// webPageTextUnlessOnlyAConsentNotice, for a renderer named by the
+// caller, refuses a lone cookie or consent notice served in place of the
+// page, saying so, and notes a page with almost no text outside its
+// links, so neither is mistaken for the page's content.
+func webPageTextUnlessOnlyAConsentNotice(text *WebPageText) (*WebPageText, error) {
 	if strings.Contains(text.ContentType, "html") && webPageIsOnlyACookieOrConsentNotice(text.Text, text.Title) {
 		if text.Renderer == WebFetchRendererFirecrawl {
 			return nil, fmt.Errorf("Firecrawl %s; no renderer here gets further", webPageOnlyACookieOrConsentNoticeReason)

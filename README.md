@@ -382,6 +382,7 @@ clients can run calls in parallel without confirmation prompts.
 | `FIRECRAWL_API_KEY` | Enables Firecrawl: renderer `auto`'s last rung and the `firecrawl` renderer (a credit a page) |
 | `GROUNDING_STATE_DIRECTORY` | Where grounding keeps state across runs (Firecrawl's daily credit count). Default: systemd's `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/grounding`, else `~/.local/state/grounding` |
 | `FIRECRAWL_DAILY_CREDIT_CAP` | Most Firecrawl credits spent in a UTC day, across the host's grounding processes (default 25; `off` for none) |
+| `GROUNDING_RETRY_THROUGH_PROXIES` | `off` keeps Firecrawl, which reads through proxies, away from a page whose site answered with a bot check or HTTP 403 (default: on) |
 | `CRAWL4AI_BASE_URL` | A self-hosted crawl4ai server (e.g. `http://127.0.0.1:11235`, or `unix:///path/to/its.sock`): renderer `auto`'s free browser |
 | `CRAWL4AI_API_TOKEN` | crawl4ai's bearer token |
 | `ANTHROPIC_API_KEY` | Without the token below, enables `answer_question_from_web_page` (its reader is Claude Haiku 5.5, paid per call) and `research_question` on the API (paid per run). Unused when the token is set |
@@ -478,10 +479,17 @@ make the server an open proxy.
   stops at the first rung that reads the page: the plain fetch, then
   crawl4ai's browser, then Firecrawl's. It climbs on a bot check or
   block page, a page that is only a cookie or consent notice, HTTP
-  401, 403, 429 or 5xx, a failed render, or a page with almost no
-  text outside its links; it stops at once on an
-  address that is not public, a missing page or a file that is not
-  text. A page crawl4ai rendered thin is returned rather than paid
+  403 or 5xx, a failed render, or a page with almost no text outside
+  its links; it stops at once on an address that is not public, a
+  missing page or a file that is not text, and on HTTP 401 (a login is
+  needed), 429 (too many requests) or 451 (blocked for legal
+  reasons), whichever renderer was asked for. When nothing read the
+  page, the error tells the caller to look for an open copy or to
+  leave the page to its user (`internal/tools/web_page_not_read.go`).
+  Firecrawl reads from its own addresses, through proxies, so it can
+  reach a page whose site turned your server away. Some sites' terms
+  forbid automated access; set `GROUNDING_RETRY_THROUGH_PROXIES=off`
+  to leave a page alone once its site has turned grounding away. A page crawl4ai rendered thin is returned rather than paid
   for again, and a `.pdf` URL is never sent to Firecrawl unasked. A
   note above the frame says which rung read the page and why. A PDF
   the plain fetch gets is read as plain text by `pdftotext`
@@ -506,7 +514,8 @@ make the server an open proxy.
   what it showed into the run's ledger; `web_fetch` in a run takes
   only URLs the run's own results produced; grounding checks each
   cited source against the ledger and each quote against that
-  source's text, and marks them. It stops itself at 24 turns, 6
+  source's text, and marks them. Pages no renderer could
+  read are listed in it, with any open-access copy known. It stops itself at 24 turns, 6
   minutes or $1 (list price), asking for the backbrief from what it
   has. With `GROUNDING_RESEARCH_CLAUDE_CODE_OAUTH_TOKEN` set it runs
   in headless Claude Code on that subscription instead: a fresh,
@@ -591,7 +600,7 @@ any caller, research runs' child processes included, adds one JSON
 line to `page-reads/YYYY-MM-DD.jsonl`. A line holds the time, tool,
 tier, research session, URL, the renderer asked for and the one that
 read it, every rung tried (outcome `read`, `thin`, `blocked`,
-`stopped` or `not-tried`, the reason, milliseconds, whether the
+`stopped`, `stopped-by-site` or `not-tried`, the reason, milliseconds, whether the
 cache answered), Firecrawl credits spent, the title, length, notes,
 any error, and the first 300 characters read: enough to catch a bot
 check or a page of script passed off as the page. For triage:
@@ -601,6 +610,7 @@ cd ~/.local/state/grounding/research-runs/page-reads   # or under GROUNDING_RESE
 jq -r '.read_by // "failed"' *.jsonl | sort | uniq -c   # who reads
 jq -c 'select(.firecrawl_credits > 0) | {url, credits: .firecrawl_credits, why: [.rungs[].reason]}' *.jsonl
 jq -c 'select(.error) | {url, error}' *.jsonl            # unread
+jq -r 'select(any(.rungs[]; .outcome == "blocked" or .outcome == "stopped-by-site")) | .url' *.jsonl | sort | uniq -c   # who turns us away
 jq -c 'select(.characters < 1500 and .read_by) | {url, read_by, beginning}' *.jsonl
 ```
 
@@ -632,7 +642,8 @@ named for its start and session ID
   address, and the name and version the MCP client gave); the
   runner, model asked for and model used, effort, grounding's and
   Claude Code's versions, both session IDs; start, end and
-  duration; turns, tool calls, failed calls, sources, cost; the
+  duration; turns, tool calls, failed calls, pages not opened,
+  sources, cost; the
   outcome (`answered`, `failed`, `timed-out`,
   `cancelled-by-caller`) and any error; findings and how many were
   supported.

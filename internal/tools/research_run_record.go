@@ -83,20 +83,21 @@ type ResearchRunRecord struct {
 	// Outcome is "answered", "failed", "timed-out", or
 	// "cancelled-by-caller" (the caller's request ended before the run
 	// did, which stops the run).
-	Outcome           string   `json:"outcome"`
-	Error             string   `json:"error,omitempty"`
-	Turns             int      `json:"turns"`
-	ToolCalls         int      `json:"tool_calls"`
-	FailedToolCalls   []string `json:"failed_tool_calls,omitempty"`
-	SourcesRetrieved  int      `json:"sources_retrieved"`
-	CostUSD           float64  `json:"cost_usd"`
-	CostKnown         bool     `json:"cost_known"`
-	RunOnSubscription bool     `json:"run_on_subscription"`
-	StoppedEarly      string   `json:"stopped_early,omitempty"`
-	RefusalRetry      string   `json:"refusal_retry,omitempty"`
-	Findings          int      `json:"findings"`
-	FindingsSupported int      `json:"findings_supported"`
-	TextAddressedToAI int      `json:"text_addressed_to_ai"`
+	Outcome           string                 `json:"outcome"`
+	Error             string                 `json:"error,omitempty"`
+	Turns             int                    `json:"turns"`
+	ToolCalls         int                    `json:"tool_calls"`
+	FailedToolCalls   []string               `json:"failed_tool_calls,omitempty"`
+	UnopenedPages     []ResearchUnopenedPage `json:"unopened_pages,omitempty"`
+	SourcesRetrieved  int                    `json:"sources_retrieved"`
+	CostUSD           float64                `json:"cost_usd"`
+	CostKnown         bool                   `json:"cost_known"`
+	RunOnSubscription bool                   `json:"run_on_subscription"`
+	StoppedEarly      string                 `json:"stopped_early,omitempty"`
+	RefusalRetry      string                 `json:"refusal_retry,omitempty"`
+	Findings          int                    `json:"findings"`
+	FindingsSupported int                    `json:"findings_supported"`
+	TextAddressedToAI int                    `json:"text_addressed_to_ai"`
 
 	claudeCodeStream    []byte
 	claudeCodeStderr    []byte
@@ -121,7 +122,7 @@ func (record *ResearchRunRecord) fillFromBudget(budget ResearchRunBudget) {
 	record.SessionID = budget.SessionID
 	record.Model, record.Effort = budget.Model, budget.Effort
 	record.Turns, record.ToolCalls, record.SourcesRetrieved = budget.Turns, budget.ToolCalls, budget.SourcesRetrieved
-	record.FailedToolCalls = budget.FailedToolCalls
+	record.FailedToolCalls, record.UnopenedPages = budget.FailedToolCalls, budget.UnopenedPages
 	record.CostUSD, record.CostKnown, record.RunOnSubscription = budget.CostUSD, budget.CostKnown, budget.RunOnSubscription
 	record.StoppedEarly, record.RefusalRetry = budget.StoppedEarly, budget.RefusalRetry
 }

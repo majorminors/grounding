@@ -39,7 +39,7 @@ const researchChildEnvironmentPrefix = "GROUNDING_RESEARCH_CHILD_"
 var researchChildBackendVariables = []string{
 	"GROUNDING_EMAIL", "SEMANTIC_SCHOLAR_API_KEY", "OPENALEX_API_KEY", "EXA_API_KEY",
 	"OPENCITATIONS_TOKEN", "CONSENSUS_APP_KEY",
-	"BRAVE_API_KEY", "FIRECRAWL_API_KEY", "FIRECRAWL_DAILY_CREDIT_CAP",
+	"BRAVE_API_KEY", "FIRECRAWL_API_KEY", "FIRECRAWL_DAILY_CREDIT_CAP", "GROUNDING_RETRY_THROUGH_PROXIES",
 	"CRAWL4AI_BASE_URL", "CRAWL4AI_API_TOKEN",
 }
 
@@ -146,6 +146,7 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 	record.ledger, _ = os.ReadFile(ledgerFile)
 	if partialLedger, err := ReadResearchLedgerSnapshotFile(ledgerFile); err == nil {
 		record.ToolCalls, record.FailedToolCalls, record.SourcesRetrieved = partialLedger.ToolCalls(), partialLedger.FailedToolCalls(), len(partialLedger.Sources())
+		record.UnopenedPages = partialLedger.UnopenedPages()
 	}
 	resultLine := record.fillFromClaudeCodeStream(run.Stdout)
 
@@ -189,7 +190,7 @@ func (runner *researchClaudeCodeRunner) research(ctx context.Context, opts Resea
 		Model: opts.Model, Effort: opts.Effort, SessionID: ledger.SessionID,
 		Turns: result.NumTurns, ToolCalls: ledger.ToolCalls(), Duration: duration,
 		CostUSD: result.TotalCostUSD, CostKnown: true, RunOnSubscription: true,
-		SourcesRetrieved: len(ledger.Sources()), FailedToolCalls: ledger.FailedToolCalls(),
+		SourcesRetrieved: len(ledger.Sources()), FailedToolCalls: ledger.FailedToolCalls(), UnopenedPages: ledger.UnopenedPages(),
 	}
 	record.fillFromBudget(budget)
 	verified := VerifyResearchBackbrief(backbrief, ledger)

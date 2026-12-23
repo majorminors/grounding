@@ -92,6 +92,11 @@ type Config struct {
 	// climbs to Firecrawl unasked, so this is what bounds the bill.
 	FirecrawlDailyCreditCap int
 
+	// RetryThroughProxiesOff (GROUNDING_RETRY_THROUGH_PROXIES=off) keeps
+	// Firecrawl, which reads from its own addresses, away from a page
+	// whose site turned grounding away with a bot check or HTTP 403.
+	RetryThroughProxiesOff bool
+
 	// Crawl4AIBaseURL and Crawl4AIAPIToken reach a self-hosted crawl4ai
 	// server (beside grounding, on loopback or a socket): the free browser rung of the "auto"
 	// renderer, and the "crawl4ai" renderer.
@@ -140,6 +145,7 @@ func LoadConfig() Config {
 		BraveAPIKey:              os.Getenv("BRAVE_API_KEY"),
 		FirecrawlAPIKey:          os.Getenv("FIRECRAWL_API_KEY"),
 		FirecrawlDailyCreditCap:  parseCapEnv("FIRECRAWL_DAILY_CREDIT_CAP", DefaultFirecrawlDailyCreditCap),
+		RetryThroughProxiesOff:   envSaysOff("GROUNDING_RETRY_THROUGH_PROXIES"),
 		Crawl4AIBaseURL:          strings.TrimRight(os.Getenv("CRAWL4AI_BASE_URL"), "/"),
 		Crawl4AIAPIToken:         os.Getenv("CRAWL4AI_API_TOKEN"),
 		AnthropicAPIKey:          os.Getenv("ANTHROPIC_API_KEY"),
@@ -167,6 +173,16 @@ func parseOptionalNonNegativeIntEnv(key string) *int {
 // old account ran out (LOG "Firecrawl's spend was PDFs"), and taken by
 // dorian with the rest of the page-reading plan.
 const DefaultFirecrawlDailyCreditCap = 25
+
+// envSaysOff reports a switch turned off. It takes the usual spellings,
+// so that an operator who wrote "false" is not left with it on.
+func envSaysOff(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "off", "false", "no", "0":
+		return true
+	}
+	return false
+}
 
 // parseCapEnv reads a cap: "off" is 0 (no cap), and unset or anything
 // but a whole number above zero is fallback.

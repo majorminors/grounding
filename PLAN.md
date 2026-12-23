@@ -13,6 +13,18 @@ add-on's backend in the add-on.
   pushed since: at its next real commit, check that core's public
   server and the add-on's server both report the new commit, and
   that GitHub has it.
+- **After listing the pages that could not be opened (LOG "Pages that
+  could not be opened"):**
+  - Say who we are in the browser: crawl4ai's browser sends Chrome's
+    User-Agent, not grounding's. Set it in the render service, and see
+    what that costs in pages read.
+  - Count who turns us away, and who then lets Firecrawl in: README
+    "Page-read log". PubMed Central has an API and Europe PMC a copy,
+    so read those instead where a bot check is in the way.
+  - Run the researcher on a question whose key source cannot be opened,
+    and read whether it says so under gaps. The prompt's rule is
+    untried.
+  - Then the user's own browser, on their machine, for what is left.
 - **Read the production logs after the split, on 2026-11-30.** The
   baseline to 2026-11-16 is done (LOG "The log baseline before the
   split"). Read both servers' logs (core's public server, and the
