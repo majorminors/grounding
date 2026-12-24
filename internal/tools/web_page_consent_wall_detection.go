@@ -52,6 +52,7 @@ var (
 // webPageIsOnlyACookieOrConsentNotice reports a page whose text,
 // cookie or consent notice aside, is almost nothing.
 func webPageIsOnlyACookieOrConsentNotice(markdown, title string) bool {
+	markdown = withoutEmbeddedImages(markdown)
 	if strings.TrimSpace(markdown) == "" || len([]rune(markdown)) > consentWallDetectionMaximumCharacters {
 		return false
 	}

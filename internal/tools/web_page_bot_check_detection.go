@@ -18,6 +18,7 @@ import (
 // botCheckDetectionMaximumCharacters bounds where the phrases are looked
 // for: a bot check is a short page, while an article about Cloudflare
 // may quote one in passing. The bake-off's were 186 to 865 characters.
+// Images embedded in the page are not counted (withoutEmbeddedImages).
 const botCheckDetectionMaximumCharacters = 2000
 
 // botCheckAndBlockPagePhrases are each the words of one anti-bot
@@ -41,9 +42,21 @@ var botCheckAndBlockPagePhrases = []string{
 	"unusual traffic from your computer network",
 }
 
+var markdownImageEmbeddedAsADataURI = regexp.MustCompile(`!\[([^\]]*)\]\(\s*<?(?i:data):[^)]*\)`)
+
+// withoutEmbeddedImages leaves each image that is written out in the
+// page (a data: URI) as its description, so that a short page is
+// measured as one. JSTOR's captcha, rendered by a browser, was 9,500
+// characters, nearly all of them two pictures (2026-12-24), and passed
+// for the paper.
+func withoutEmbeddedImages(markdown string) string {
+	return markdownImageEmbeddedAsADataURI.ReplaceAllString(markdown, "$1")
+}
+
 // botCheckOrBlockPagePhrase returns the phrase that marks text as a bot
 // check or block page, or "" when it is not one.
 func botCheckOrBlockPagePhrase(text string) string {
+	text = withoutEmbeddedImages(text)
 	if len([]rune(text)) > botCheckDetectionMaximumCharacters {
 		return ""
 	}

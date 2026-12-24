@@ -1858,3 +1858,19 @@ operator's own agents use it).
 - Firecrawl hands back a block page as a success, with the site's
   status in its metadata; that status is now read. Its own HTTP
   errors (a wrong key, no credits) no longer pass for the site's.
+
+## 2026-12-24: Stop a bot check's own picture from hiding it
+commits: this one
+description: JSTOR's captcha page was handed over as if it were the paper, because the picture in it made the page look long
+
+- A bot check is looked for only in a short page, so that an article
+  about bot checks is still read. JSTOR's, rendered by the browser,
+  was 9,500 characters, nearly all of them two embedded pictures. The
+  climb stopped there, and the page was not listed as unopened.
+- An embedded picture now counts as its description, for this and for
+  spotting a page that is only a cookie notice.
+  - why: the limits are about how much a page says
+  - invalidated-by: a bot check whose own words run past 2,000
+    characters
+- Found by trying the change above on the live servers. That push
+  also rebuilt all three deployments, core's first to do so.

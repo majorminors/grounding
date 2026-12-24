@@ -34,6 +34,35 @@ func TestWebFetchRefusesABotCheckServedAsThePage(t *testing.T) {
 	}
 }
 
+// jstorCaptchaPage is JSTOR's page as crawl4ai's browser rendered it on
+// 2026-12-24, its picture's bytes made up.
+var jstorCaptchaPage = `<html><head><title>Client Challenge</title></head><body><p>A required part of this site couldn’t load. This may be due to a browser extension, network issues, or browser settings. Please check your connection, disable any ad blockers, or try using a different browser.</p>` +
+	`<p>Enter the characters seen in the image below:</p><p><img alt="CAPTCHA image challenge" src="data:image/jpeg;base64,` + strings.Repeat("/9j/4AAQSkZJRgABAgAAAQABAAD+", 300) + `"></p>` +
+	`<p><img alt="Play audio CAPTCHA" src="data:image/svg+xml,%3Csvg%20height=%2224%22%3E%3C/svg%3E">Download audio CAPTCHA</p><p>Answer</p></body></html>`
+
+func TestABotCheckWithItsPictureEmbeddedIsNotReadAsThePage(t *testing.T) {
+	captcha := map[string]any{"success": true, "status_code": 200, "html": jstorCaptchaPage, "redirected_url": ladderTestPageURL}
+	setUp := &ladderSetUp{site: servesHTML(botCheckPagesServedInPlaceOfThePage["nature"]), crawl4aiResult: captcha, firecrawlData: firecrawlReadTheArticle}
+	out, err := setUp.readers(t).fetchWebPage(context.Background(), WebFetchOptions{URL: ladderTestPageURL})
+	if err != nil || !strings.Contains(out, "Renderer: firecrawl") {
+		t.Errorf("want the climb to go on past the captcha to Firecrawl, got %v:\n%s", err, firstCharacters(out, 400))
+	}
+
+	setUp = &ladderSetUp{site: servesHTML(botCheckPagesServedInPlaceOfThePage["nature"]), crawl4aiResult: captcha}
+	_, err = setUp.readers(t).fetchWebPage(context.Background(), WebFetchOptions{URL: ladderTestPageURL, Renderer: WebFetchRendererCrawl4AI})
+	if webPageNotReadIn(err) == nil {
+		t.Errorf("want the captcha said not to be the page, got %v", err)
+	}
+}
+
+func TestAConsentNoticeWithItsLogoEmbeddedIsStillOne(t *testing.T) {
+	notice := "We use cookies to improve this site.\n\nAccept all\n\n"
+	logo := "![Logo](data:image/png;base64," + strings.Repeat("iVBORw0KGgo", 500) + ")"
+	if !webPageIsOnlyACookieOrConsentNotice(notice+logo, "") {
+		t.Error("an embedded logo should not make a consent notice pass for the page")
+	}
+}
+
 func TestWebFetchFirecrawlRefusesABlockPageItWasServed(t *testing.T) {
 	readers := firecrawlPageReaders(t, map[string]any{
 		"rawHtml": botCheckPagesServedInPlaceOfThePage["quora"],

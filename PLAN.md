@@ -7,12 +7,6 @@ add-on's backend in the add-on.
 
 ## Up next
 
-- **See a push to core reach all three.** Push-then-deploy is in
-  use (LOG "Push, then deploy, in use"), and a push to the add-on
-  has been seen to rebuild its server alone. Core has not been
-  pushed since: at its next real commit, check that core's public
-  server and the add-on's server both report the new commit, and
-  that GitHub has it.
 - **After listing the pages that could not be opened (LOG "Pages that
   could not be opened"):**
   - Say who we are in the browser: crawl4ai's browser sends Chrome's
@@ -24,6 +18,9 @@ add-on's backend in the add-on.
   - Run the researcher on a question whose key source cannot be opened,
     and read whether it says so under gaps. The prompt's rule is
     untried.
+  - Leave embedded images out of the text handed to a caller too: a
+    picture written out in a page is thousands of characters of
+    nothing to a model, and counts against `max_length`.
   - Then the user's own browser, on their machine, for what is left.
 - **Read the production logs after the split, on 2026-11-30.** The
   baseline to 2026-11-16 is done (LOG "The log baseline before the
